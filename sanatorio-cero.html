@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">}
+    <meta name="viewport" content="widt=device-width , initial-scale=1">
+    <title>SANATORIO CERO</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=Special+Elite&display=swap">
+<style>
+    :root {
+    --bg: #0b0d0d;
+    --panel: #121616;
+    --fg: #d4d0c3;
+    --muted: #868d86;
+    --lamp: #d9b45c;
+    --blood: #b8352c;
+    --line: #232b2b;
+    --ok: #6a9873;
+    --display: 'Special Elite', 'Courier New', monospace;
+    --body: 'IBM Plex Sans', system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  * {box-sizing: border-box;}
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.5 var(--body);
+    padding-block: 18px 28px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap {max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+  h1 { margin: 0; font: 400 28px/1.1 var(--display); letter-spacing: .02em; text-wrap: balance; }
+  .sub { color: var(--muted); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
+
+  .stage { position: relative; border: 1px solid var(--line); background: #000; }
+  canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; touch-action: none; cursor: crosshair; }
+  .toast {
+    position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+    width: max-content; max-width: calc(100% - 24px); padding: 7px 14px;
+    background: rgba(5,7,7,.78); border-left: 2px solid var(--lamp);
+    font: 400 15px/1.35 var(--display); text-align: left; color: var(--fg);
+    opacity: 0; transition: opacity .3s; pointer-events: none;
+  }
+  .toast.on { opacity: 1; }
+
+  .overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: rgba(3,5,5,.84); overflow-y: auto;
+  }
+  .overlay[hidden] { display: none; }
+  .card { max-width: 540px; display: flex; flex-direction: column; gap: 14px; }
+  .card h2 { margin: 0; font: 400 34px/1.1 var(--display); text-wrap: balance; }
+  .card.bad h2 { color: var(--blood); }
+  .card p { margin: 0; }
+  .card ul { margin: 0; padding-left: 18px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+  .card ul b { color: var(--fg); font-weight: 600; }
+  button.main {
+    align-self: flex-start; padding: 10px 22px; border: 1px solid var(--lamp); background: transparent;
+    color: var(--lamp); font: 400 18px var(--display); letter-spacing: .04em; cursor: pointer;
+  }
+  button.main:hover, button.main:focus-visible { background: var(--lamp); color: #14110a; outline: none; }
+
+  .hud { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); padding: 7px 11px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .lbl { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .stat b { font: 400 17px/1.2 var(--display); font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; background: #080a0a; border: 1px solid var(--line); }
+  .bar i { display: block; height: 100%; width: 100%; background: var(--lamp); transition: width .15s linear; }
+  .bar.sta i { background: var(--ok); }
+  .bar.low i { background: var(--blood); }
+  .danger { color: var(--blood); }
+
+  .keys { color: var(--muted); font-size: 13px; margin: 0; }
+  .keys kbd { font: 600 12px var(--body); color: var(--fg); border: 1px solid var(--line); padding: 1px 6px; background: var(--panel); }
+
+  .touch { display: none; grid-template-columns: auto 1fr; gap: 14px; align-items: end; user-select: none; -webkit-user-select: none; }
+  .pad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(2, 56px); gap: 6px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .touch button {
+    min-width: 56px; min-height: 56px; border: 1px solid var(--line); background: var(--panel); color: var(--fg);
+    font: 400 15px var(--display); touch-action: none;
+  }
+  .touch button.on { background: var(--lamp); color: #14110a; }
+  @media (hover: none) and (pointer: coarse) { .touch { display: grid; } .keys { display: none; } }
+  @media (max-width: 480px) { h1 { font-size: 24px; } .card h2 { font-size: 28px; } .touch { grid-template-columns: 1fr; } .acts { justify-content: flex-start; } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>Sanatorio Cero</h1>
+    <span class="sub">Ala norte · 03:12 · sin corriente</span>
+  </header>
+
+  <div class="stage">
+    <canvas id="game" width="512" height="288" aria-label="Vista en primera persona de los pasillos del sanatorio"></canvas>
+    <div class="toast" id="toast" role="status"></div>
+    <div class="overlay" id="overlay">
+      <div class="card" id="card">
+        <h2 id="ovTitle">Sanatorio Cero</h2>
+        <p id="ovText"></p>
+        <ul id="ovTips">
+          <li><b>La linterna te deja ver y también te delata.</b> Apagada, solo te nota de muy cerca.</li>
+          <li><b>Se orienta por el sonido.</b> Correr se oye lejos, caminar menos, agacharte casi nada. Las paredes amortiguan, no detienen.</li>
+          <li><b>Los casilleros te esconden</b> si no te vio entrar. Una botella lanzada la atrae hacia otro lado.</li>
+          <li><b>Mantén Tab</b> para mirar el plano de lo que ya recorriste. El juego no se detiene.</li>
+        </ul>
+        <button class="main" id="ovBtn" type="button">Entrar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud">
+    <div class="stat"><span class="lbl">Pila</span><div class="bar" id="barBat"><i></i></div></div>
+    <div class="stat"><span class="lbl">Aliento</span><div class="bar sta" id="barSta"><i></i></div></div>
+    <div class="stat"><span class="lbl">Fusibles</span><b id="vFuse">0 / 3</b></div>
+    <div class="stat"><span class="lbl">Botellas</span><b id="vBot">1</b></div>
+    <div class="stat"><span class="lbl">Ruido</span><b id="vNoise">Nulo</b></div>
+    <div class="stat"><span class="lbl">Entorno</span><b id="vState">Silencio</b></div>
+  </div>
+
+  <p class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> mover · <kbd>←</kbd> <kbd>→</kbd> o arrastrar el ratón girar · <kbd>Shift</kbd> correr · <kbd>C</kbd> agacharse · <kbd>F</kbd> linterna · <kbd>E</kbd> esconderse · <kbd>Espacio</kbd> lanzar botella · <kbd>Tab</kbd> plano · <kbd>P</kbd> pausa · <kbd>M</kbd> sonido</p>
+
+  <div class="touch" id="touch">
+    <div class="pad">
+      <button data-hold="KeyA" aria-label="Moverse a la izquierda" style="grid-column:1;grid-row:1">⇤</button>
+      <button data-hold="ArrowUp" aria-label="Avanzar" style="grid-column:2;grid-row:1">↑</button>
+      <button data-hold="KeyD" aria-label="Moverse a la derecha" style="grid-column:3;grid-row:1">⇥</button>
+      <button data-hold="ArrowLeft" aria-label="Girar a la izquierda" style="grid-column:1;grid-row:2">↶</button>
+      <button data-hold="ArrowDown" aria-label="Retroceder" style="grid-column:2;grid-row:2">↓</button>
+      <button data-hold="ArrowRight" aria-label="Girar a la derecha" style="grid-column:3;grid-row:2">↷</button>
+    </div>
+    <div class="acts">
+      <button data-hold="ShiftLeft">Correr</button>
+      <button data-hold="KeyC">Agachar</button>
+      <button data-act="flash">Luz</button>
+      <button data-act="hide">Esconder</button>
+      <button data-act="throw">Botella</button>
+      <button data-hold="Tab">Plano</button>
+    </div>
+  </div>
+</div>
