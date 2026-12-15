@@ -22,6 +22,7 @@
     color-scheme: dark;
   }
   * {box-sizing: border-box;}
+     [hidden] { display: none !important; }
   body {
     margin: 0;
     background: var(--bg);
@@ -145,3 +146,110 @@
     </div>
   </div>
 </div>
+
+<script>
+(function () {
+  'use strict';
+  var W = 28, H = 20;
+  var RW = 512, RH = 288, PL = 0.72;
+  var MAP = [
+    '############################',
+    '#....#......#......#.......#',
+    '#....#......#......#.......#',
+    '#...........#..............#',
+    '#....#......#......#.......#',
+    '#....#......#......#.......#',
+    '#....#......#......#.......#',
+    '##..####..#####..#####..####',
+    '#..........................#',
+    '#..........................#',
+    '#..........................#',
+    '###..#####..#####..####..###',
+    '#......#......#......#.....#',
+    '#......#......#......#.....#',
+    '#......#......#......#.....#',
+    '#.............#............#',
+    '#......#......#......#.....X',
+    '#......#......#......#.....#',
+    '#......#......#......#.....#',
+    '############################'
+  ];
+  var LOCKERS = [[1,6],[11,1],[18,6],[26,5],[1,10],[26,10],[1,13],[13,18],[20,13],[22,18]];
+  var WAYPOINTS = [[2,3],[9,3],[15,3],[23,3],[3,9],[14,9],[24,9],[3,14],[10,14],[17,14],[24,15],[9,16],[17,17]];
+  var NOTES = [
+    'Parte de guardia: "El paciente de la 14 dejó de responder a su nombre. Dejamos la luz del pasillo encendida."',
+    'Nota clavada en la pared: "No corran. Se guía por el sonido. Con la luz apagada solo ve lo que tiene al lado."',
+    'Última línea del registro: "Cada vez que vuelve la corriente, se mueve más rápido."'
+  ];
+
+  var cv = document.getElementById('game'), ctx = cv.getContext('2d');
+  cv.width = RW; cv.height = RH;
+  var toast = document.getElementById('toast');
+  var overlay = document.getElementById('overlay'), card = document.getElementById('card');
+  var ovTitle = document.getElementById('ovTitle'), ovText = document.getElementById('ovText');
+  var ovTips = document.getElementById('ovTips'), ovBtn = document.getElementById('ovBtn');
+  var barBat = document.getElementById('barBat'), barSta = document.getElementById('barSta');
+  var vFuse = document.getElementById('vFuse'), vBot = document.getElementById('vBot');
+  var vState = document.getElementById('vState'), vNoise = document.getElementById('vNoise');
+
+  var grid, explored, items, flying;
+  var P, M, state = 'title', elapsed = 0, caughtT = 0, exitMsgCD = 0, hbT = 1, stepT = 0, ambT = 6, flickT = 0;
+  var keys = {};
+
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+
+  /* ---------- Audio espacial ---------- */
+  var AC = null, master = null, muted = false;
+  function initAudio() {
+    if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+    try {
+      AC = new (window.AudioContext || window.webkitAudioContext)();
+      master = AC.createGain(); master.gain.value = muted ? 0 : 0.6; master.connect(AC.destination);
+      var o1 = AC.createOscillator(), o2 = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain();
+      o1.type = 'sawtooth'; o2.type = 'sawtooth'; o1.frequency.value = 44; o2.frequency.value = 44.7;
+      f.type = 'lowpass'; f.frequency.value = 120; g.gain.value = 0.05;
+      o1.connect(f); o2.connect(f); f.connect(g); g.connect(master); o1.start(); o2.start();
+    } catch (e) { AC = null; }
+  }
+  function route(node, pn) {
+    if (pn !== undefined && AC.createStereoPanner) {
+      var p = AC.createStereoPanner(); p.pan.value = clamp(pn, -1, 1); node.connect(p); p.connect(master);
+    } else node.connect(master);
+  }
+  function panOf(x, y) { return Math.sin(Math.atan2(y - P.y, x - P.x) - P.ang); }
+  function thump(vol, f0, f1, dur, pn) {
+    if (!AC || muted) return;
+    var t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.7);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(vol, 0.0002), t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); route(g, pn); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function noise(dur, vol, freq, pn) {
+    if (!AC || muted) return;
+    var n = Math.floor(AC.sampleRate * dur), buf = AC.createBuffer(1, n, AC.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    var s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+    s.buffer = buf; f.type = 'bandpass'; f.frequency.value = freq; g.gain.value = vol;
+    s.connect(f); f.connect(g); route(g, pn); s.start();
+  }
+  function growl(pn) {
+    if (!AC || muted) return;
+    var t = AC.currentTime, o = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(105, t); o.frequency.exponentialRampToValueAtTime(36, t + 1);
+    f.type = 'lowpass'; f.frequency.value = 380;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.15);
+    o.connect(f); f.connect(g); route(g, pn); o.start(t); o.stop(t + 1.25);
+  }
+  function drip() { thump(0.05, 1900, 1500, 0.09, rnd(-1, 1)); }
+  function creak() {
+    if (!AC || muted) return;
+    var t = AC.currentTime, o = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(rnd(160, 240), t); o.frequency.linearRampToValueAtTime(rnd(90, 150), t + 1.3);
+    f.type = 'bandpass'; f.frequency.value = 420; f.Q.value = 6;
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.05, t + 0.4); g.gain.linearRampToValueAtTime(0.0001, t + 1.4);
+    o.connect(f); f.connect(g); route(g, rnd(-1, 1)); o.start(t); o.stop(t + 1.5);
+  }
+  function setMuted(m) { muted = m; if (master) master.gain.value = m ? 0 : 0.6; say(m ? 'Sonido apagado' : 'Sonido activo', 1200); }
