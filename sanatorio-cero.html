@@ -253,3 +253,157 @@
     o.connect(f); f.connect(g); route(g, rnd(-1, 1)); o.start(t); o.stop(t + 1.5);
   }
   function setMuted(m) { muted = m; if (master) master.gain.value = m ? 0 : 0.6; say(m ? 'Sonido apagado' : 'Sonido activo', 1200); }
+
+  
+  /* ---------- Texturas procedurales ---------- */
+  function mkRand(seed) { var s = seed >>> 0; return function () { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+  function vnoise(seed, cells) {
+    var r = mkRand(seed), lat = new Float32Array(cells * cells), out = new Float32Array(4096), i, x, y;
+    for (i = 0; i < lat.length; i++) lat[i] = r();
+    for (y = 0; y < 64; y++) for (x = 0; x < 64; x++) {
+      var gx = x / 64 * cells, gy = y / 64 * cells, x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0;
+      fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+      var x1 = (x0 + 1) % cells, y1 = (y0 + 1) % cells; x0 %= cells; y0 %= cells;
+      out[y * 64 + x] = lerp(lerp(lat[y0 * cells + x0], lat[y0 * cells + x1], fx), lerp(lat[y1 * cells + x0], lat[y1 * cells + x1], fx), fy);
+    }
+    return out;
+  }
+  function fbm(seed) {
+    var a = vnoise(seed, 4), b = vnoise(seed + 1, 8), c = vnoise(seed + 2, 16), o = new Float32Array(4096);
+    for (var i = 0; i < 4096; i++) o[i] = a[i] * 0.5 + b[i] * 0.3 + c[i] * 0.2;
+    return o;
+  }
+  function newTex() { return new Uint8ClampedArray(64 * 64 * 4); }
+  function setPx(t, x, y, r, g, b) { var i = ((y & 63) * 64 + (x & 63)) * 4; t[i] = r; t[i + 1] = g; t[i + 2] = b; t[i + 3] = 255; }
+  function crack(t, rand, x, y, len, k) {
+    for (var i = 0; i < len; i++) {
+      var j = ((y & 63) * 64 + (x & 63)) * 4; t[j] = t[j] * k; t[j + 1] = t[j + 1] * k; t[j + 2] = t[j + 2] * k;
+      y++; x += Math.floor(rand() * 3) - 1;
+    }
+  }
+  function texPlaster(seed, br, bg, bb, stain) {
+    var t = newTex(), n = fbm(seed), p = fbm(seed + 9), r = mkRand(seed + 3), k = [], streak = [], x, y;
+    for (x = 0; x < 8; x++) k.push(r());
+    for (x = 0; x < 64; x++) { var g = x / 8, i0 = Math.floor(g) % 8, f = g - Math.floor(g); f = f * f * (3 - 2 * f); streak[x] = lerp(k[i0], k[(i0 + 1) % 8], f); }
+    for (y = 0; y < 64; y++) for (x = 0; x < 64; x++) {
+      var v = n[y * 64 + x], m = 0.62 + 0.6 * v, R = br * m, G = bg * m, B = bb * m;
+      var dr = streak[x] * Math.pow(y / 64, 1.4) * stain; R *= 1 - 0.45 * dr; G *= 1 - 0.4 * dr; B *= 1 - 0.35 * dr;
+      if (p[y * 64 + x] > 0.66) { R = R * 0.55 + 58; G = G * 0.55 + 56; B = B * 0.55 + 52; }
+      if (y > 42) { var dd = 0.75 + 0.5 * v; R = 50 * dd; G = 66 * dd; B = 60 * dd; if (y < 45) { R += 30; G += 34; B += 30; } }
+      setPx(t, x, y, R, G, B);
+    }
+    crack(t, r, Math.floor(r() * 64), 0, 50, 0.35); crack(t, r, Math.floor(r() * 64), 8, 40, 0.4);
+    return t;
+  }
+  function texTile(seed) {
+    var t = newTex(), n = fbm(seed), r = mkRand(seed), x, y;
+    for (y = 0; y < 64; y++) for (x = 0; x < 64; x++) {
+      var v = n[y * 64 + x], R, G, B;
+      if ((x & 15) === 0 || (y & 15) === 0) { R = 60; G = 62; B = 56; }
+      else {
+        var m = (0.7 + 0.5 * v) * (1 - Math.pow(y / 64, 2) * 0.5) * ((((x >> 4) + (y >> 4)) & 1) ? 1 : 0.93);
+        R = 148 * m; G = 158 * m; B = 146 * m;
+        if (n[((y + 13) & 63) * 64 + ((x + 7) & 63)] > 0.72) { R *= 0.6; G *= 0.62; B *= 0.55; }
+      }
+      setPx(t, x, y, R, G, B);
+    }
+    crack(t, r, Math.floor(r() * 64), 0, 64, 0.3); crack(t, r, Math.floor(r() * 64), 20, 40, 0.35);
+    return t;
+  }
+  function texLocker(seed) {
+    var t = newTex(), n = fbm(seed), rust = fbm(seed + 4), x, y;
+    for (y = 0; y < 64; y++) for (x = 0; x < 64; x++) {
+      var m = 0.72 + 0.5 * n[y * 64 + x], R = 80 * m, G = 94 * m, B = 98 * m;
+      if (x < 3 || x > 60 || y < 3 || y > 60) { R *= 0.45; G *= 0.45; B *= 0.45; }
+      if (x > 8 && x < 55 && ((y >= 9 && y < 21 && y % 3 === 0) || (y >= 43 && y < 55 && y % 3 === 0))) { R = 12; G = 14; B = 14; }
+      if (x >= 47 && x <= 51 && y >= 30 && y <= 38) { R = 150; G = 150; B = 140; }
+      if (rust[y * 64 + x] > 0.62) { R = R * 0.6 + 58; G = G * 0.55 + 26; B = B * 0.5 + 10; }
+      setPx(t, x, y, R, G, B);
+    }
+    return t;
+  }
+  function texDoor(seed) {
+    var t = newTex(), n = fbm(seed), rust = fbm(seed + 4), x, y;
+    for (y = 0; y < 64; y++) for (x = 0; x < 64; x++) {
+      var m = 0.7 + 0.5 * n[y * 64 + x], R = 56 * m, G = 70 * m, B = 64 * m;
+      if (x < 4 || x > 59 || y < 2) { R *= 0.4; G *= 0.4; B *= 0.4; }
+      if (y >= 34 && y <= 38 && x > 6 && x < 58) { R = 150; G = 150; B = 140; }
+      if (x >= 16 && x <= 48 && y >= 14 && y <= 24) { R = 8; G = 12; B = 12; }
+      if (y > 52) { if (((x + y) >> 3) & 1) { R = 168; G = 138; B = 40; } else { R = 20; G = 20; B = 18; } }
+      if (y >= 4 && y <= 9 && x >= 26 && x <= 37) { R = 30; G = 10; B = 10; }
+      if (rust[y * 64 + x] > 0.64) { R = R * 0.6 + 56; G = G * 0.55 + 24; B = B * 0.5 + 8; }
+      setPx(t, x, y, R, G, B);
+    }
+    return t;
+  }
+  function texFloor(seed) {
+    var t = newTex(), n = fbm(seed), p = fbm(seed + 6), r = mkRand(seed), x, y;
+    for (y = 0; y < 64; y++) for (x = 0; x < 64; x++) {
+      var chk = ((x >> 4) + (y >> 4)) & 1, m = 0.6 + 0.6 * n[y * 64 + x];
+      var R = (chk ? 112 : 82) * m, G = (chk ? 118 : 88) * m, B = (chk ? 106 : 80) * m;
+      if ((x & 15) === 0 || (y & 15) === 0) { R *= 0.55; G *= 0.55; B *= 0.55; }
+      if (p[y * 64 + x] > 0.7) { R *= 0.55; G *= 0.55; B *= 0.5; }
+      setPx(t, x, y, R, G, B);
+    }
+    for (var s = 0; s < 6; s++) { var sx = Math.floor(r() * 64), sy = Math.floor(r() * 64), l = 8 + Math.floor(r() * 14); for (var i = 0; i < l; i++) { var j = (((sy + i) & 63) * 64 + ((sx + (i >> 1)) & 63)) * 4; t[j] += 40; t[j + 1] += 40; t[j + 2] += 36; } }
+    return t;
+  }
+  function texCeil(seed) {
+    var t = newTex(), n = fbm(seed), p = fbm(seed + 3), x, y;
+    for (y = 0; y < 64; y++) for (x = 0; x < 64; x++) {
+      var m = 0.65 + 0.55 * n[y * 64 + x], R = 90 * m, G = 92 * m, B = 88 * m;
+      if ((x & 31) === 0 || (y & 31) === 0) { R *= 0.5; G *= 0.5; B *= 0.5; }
+      if (p[y * 64 + x] > 0.64) { R = R * 0.8 + 34; G = G * 0.72 + 22; B = B * 0.55 + 4; }
+      setPx(t, x, y, R, G, B);
+    }
+    return t;
+  }
+  var TX = {
+    plA: texPlaster(11, 124, 128, 114, 1.0), plB: texPlaster(23, 130, 122, 100, 1.3),
+    tile: texTile(31), locker: texLocker(41), door: texDoor(51), floor: texFloor(61), ceil: texCeil(71)
+  };
+
+  /* ---------- Sprites ---------- */
+  function spriteFrom(w, h, draw, dirt) {
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    var g = c.getContext('2d'); draw(g, w, h);
+    var d = g.getImageData(0, 0, w, h).data;
+    if (dirt) for (var i = 0; i < d.length; i += 4) if (d[i + 3] > 0) { var k = 0.72 + 0.28 * Math.random(); d[i] *= k; d[i + 1] *= k; d[i + 2] *= k; }
+    return { w: w, h: h, d: d };
+  }
+  function drawMon(g) {
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    g.strokeStyle = '#6f6c62'; g.lineWidth = 6.5; g.beginPath(); g.moveTo(41, 150); g.lineTo(38, 207); g.moveTo(56, 150); g.lineTo(60, 207); g.stroke();
+    g.strokeStyle = '#8b887c'; g.lineWidth = 4; g.beginPath(); g.moveTo(41, 150); g.lineTo(38, 207); g.moveTo(56, 150); g.lineTo(60, 207); g.stroke();
+    g.fillStyle = '#5f5d54'; g.beginPath(); g.ellipse(36, 212, 8, 4, 0, 0, 7); g.ellipse(62, 212, 8, 4, 0, 0, 7); g.fill();
+    var gr = g.createLinearGradient(0, 62, 0, 165); gr.addColorStop(0, '#aaa89b'); gr.addColorStop(1, '#6a685d');
+    g.fillStyle = gr; g.beginPath(); g.moveTo(32, 66); g.quadraticCurveTo(48, 58, 64, 66); g.lineTo(68, 150);
+    for (var i = 0; i < 7; i++) g.lineTo(65 - i * 6, 158 + ((i & 1) ? 10 : 0));
+    g.lineTo(28, 152); g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(40,38,34,.5)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(44, 70); g.lineTo(42, 150); g.moveTo(54, 70); g.lineTo(56, 152); g.stroke();
+    g.strokeStyle = '#8e8b7f'; g.lineWidth = 5; g.beginPath(); g.moveTo(33, 68); g.quadraticCurveTo(12, 112, 17, 176); g.moveTo(63, 68); g.quadraticCurveTo(84, 112, 79, 178); g.stroke();
+    g.lineWidth = 1.8; g.strokeStyle = '#9d9a8d';
+    for (var f = 0; f < 4; f++) { g.beginPath(); g.moveTo(17, 176); g.lineTo(10 + f * 3, 199 + (f & 1) * 3); g.moveTo(79, 178); g.lineTo(73 + f * 3, 201 - (f & 1) * 3); g.stroke(); }
+    g.save(); g.translate(48, 52); g.rotate(0.14);
+    g.strokeStyle = '#85827a'; g.lineWidth = 7; g.beginPath(); g.moveTo(0, 10); g.lineTo(0, -2); g.stroke();
+    var hg = g.createRadialGradient(-3, -24, 2, 0, -22, 20); hg.addColorStop(0, '#c4c2b5'); hg.addColorStop(1, '#77746a');
+    g.fillStyle = hg; g.beginPath(); g.ellipse(0, -22, 12.5, 17, 0, 0, 7); g.fill();
+    g.fillStyle = '#040404'; g.beginPath(); g.ellipse(-5, -25, 3.4, 5.2, 0.1, 0, 7); g.ellipse(5.5, -25, 3.4, 5.2, -0.1, 0, 7); g.fill();
+    g.strokeStyle = '#1a1514'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(-4, -12); g.quadraticCurveTo(0, -9, 5, -12.5); g.stroke();
+    g.restore();
+  }
+  var SPR = {
+    mon: spriteFrom(96, 224, drawMon, true),
+    fuse: spriteFrom(32, 32, function (g) {
+      g.fillStyle = '#cfc7b2'; g.fillRect(11, 6, 10, 20); g.fillStyle = '#b36f3a'; g.fillRect(10, 3, 12, 5); g.fillRect(10, 24, 12, 5);
+      g.fillStyle = '#5a3d22'; g.fillRect(11, 14, 10, 3);
+    }, false),
+    battery: spriteFrom(32, 32, function (g) {
+      g.fillStyle = '#2f4d34'; g.fillRect(9, 8, 14, 20); g.fillStyle = '#b9b7ad'; g.fillRect(12, 4, 8, 5);
+      g.fillStyle = '#c9a24a'; g.fillRect(9, 16, 14, 4);
+    }, false),
+    bottle: spriteFrom(24, 40, function (g) {
+      g.fillStyle = '#9cbfae'; g.fillRect(6, 16, 12, 22); g.fillRect(9, 4, 6, 14);
+      g.fillStyle = '#e6efe9'; g.fillRect(8, 18, 2, 16);
+    }, false)
+  };
