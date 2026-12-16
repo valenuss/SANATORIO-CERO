@@ -407,3 +407,127 @@
       g.fillStyle = '#e6efe9'; g.fillRect(8, 18, 2, 16);
     }, false)
   };
+
+  
+  /* ---------- Buffers de render ---------- */
+  var img = ctx.createImageData(RW, RH), buf = img.data, buf32 = new Uint32Array(buf.buffer);
+  var zbuf = new Float32Array(RW), cone = new Float32Array(RW * RH);
+  var TONE = new Uint8Array(1024), NOISE = new Int8Array(65536);
+  (function () {
+    var x, y, i;
+    for (y = 0; y < RH; y++) for (x = 0; x < RW; x++) {
+      var dx = (x - RW * 0.5) / (RH * 0.7), dy = (y - RH * 0.57) / (RH * 0.55), r2 = dx * dx + dy * dy;
+      cone[y * RW + x] = (r2 < 1 ? Math.pow(1 - r2, 1.3) : 0) + 0.05 / (1 + r2 * 4);
+    }
+    for (i = 0; i < 1024; i++) TONE[i] = Math.round(255 * Math.pow(Math.min(1, i / 510), 0.9));
+    for (i = 0; i < 65536; i++) NOISE[i] = Math.round((Math.random() - 0.5) * 9);
+  })();
+  var VG = ctx.createRadialGradient(RW / 2, RH / 2, RH * 0.3, RW / 2, RH / 2, RW * 0.62);
+  VG.addColorStop(0, 'rgba(0,0,0,0)'); VG.addColorStop(1, 'rgba(0,0,0,.6)');
+
+  /* ---------- Mundo ---------- */
+  function reset() {
+    grid = MAP.map(function (r) { return r.split('').map(function (c) { return c === '#' ? 1 : c === 'X' ? 3 : 0; }); });
+    LOCKERS.forEach(function (l) { grid[l[1]][l[0]] = 2; });
+    explored = []; for (var y = 0; y < H; y++) explored.push(new Array(W).fill(false));
+    items = [
+      { t: 'fuse', x: 25, y: 2 }, { t: 'fuse', x: 3, y: 17 }, { t: 'fuse', x: 17, y: 17 },
+      { t: 'battery', x: 8, y: 5 }, { t: 'battery', x: 10, y: 17 }, { t: 'battery', x: 4, y: 9 },
+      { t: 'bottle', x: 15, y: 2 }, { t: 'bottle', x: 24, y: 6 }, { t: 'bottle', x: 12, y: 9 }, { t: 'bottle', x: 6, y: 14 }
+    ];
+    flying = [];
+    P = { x: 1.5, y: 1.5, ang: 0.6, hidden: false, lock: null, prev: null, hcam: null, stamina: 100, exhausted: false,
+          flash: true, battery: 100, fuses: 0, bottles: 1, noiseR: 0, bobT: 0, bobA: 0 };
+    M = { x: 10.5, y: 14.5, state: 'patrol', path: [], pause: 1, last: null, loseT: 0, repath: 0,
+          searchT: 0, wander: 0, hearCD: 0, checkT: 0, ignoreLock: 0, sawHide: false, lastWp: -1, prox: 0, stepT: 0 };
+    elapsed = 0; caughtT = 0; exitMsgCD = 0; flickT = 0; ambT = 6;
+  }
+
+  function solidP(x, y) {
+    if (x < 0 || y < 0 || x >= W || y >= H) return true;
+    var c = grid[y][x];
+    return c === 1 || c === 2 || (c === 3 && P.fuses < 3);
+  }
+  function solidM(x, y) {
+    if (x < 0 || y < 0 || x >= W || y >= H) return true;
+    return grid[y][x] !== 0;
+  }
+  function los(x0, y0, x1, y1) {
+    var dx = x1 - x0, dy = y1 - y0, n = Math.ceil(Math.hypot(dx, dy) / 0.2);
+    var sx = Math.floor(x0), sy = Math.floor(y0), ex = Math.floor(x1), ey = Math.floor(y1);
+    for (var i = 1; i < n; i++) {
+      var t = i / n, x = Math.floor(x0 + dx * t), y = Math.floor(y0 + dy * t);
+      if ((x === sx && y === sy) || (x === ex && y === ey)) continue;
+      if (solidP(x, y)) return false;
+    }
+    return true;
+  }
+  function freeP(x, y) {
+    var r = 0.28;
+    return !solidP(Math.floor(x - r), Math.floor(y - r)) && !solidP(Math.floor(x + r), Math.floor(y - r)) &&
+           !solidP(Math.floor(x - r), Math.floor(y + r)) && !solidP(Math.floor(x + r), Math.floor(y + r));
+  }
+
+  function bfs(sx, sy, tx, ty) {
+    if (sx === tx && sy === ty) return [];
+    var prev = new Int16Array(W * H).fill(-1), q = [sy * W + sx], head = 0, seen = new Uint8Array(W * H);
+    seen[sy * W + sx] = 1;
+    var dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+    while (head < q.length) {
+      var cur = q[head++], cx = cur % W, cy = (cur / W) | 0;
+      if (cx === tx && cy === ty) break;
+      for (var i = 0; i < 4; i++) {
+        var nx = cx + dirs[i][0], ny = cy + dirs[i][1], k = ny * W + nx;
+        if (solidM(nx, ny) || seen[k]) continue;
+        seen[k] = 1; prev[k] = cur; q.push(k);
+      }
+    }
+    var goal = ty * W + tx;
+    if (!seen[goal]) return [];
+    var path = [], c = goal;
+    while (c !== sy * W + sx) { path.push([c % W, (c / W) | 0]); c = prev[c]; }
+    return path.reverse();
+  }
+  function goTo(tx, ty) { M.path = bfs(Math.floor(M.x), Math.floor(M.y), tx, ty); }
+  function follow(dt, sp) {
+    if (!M.path.length) return true;
+    var n = M.path[0], tx = n[0] + 0.5, ty = n[1] + 0.5, dx = tx - M.x, dy = ty - M.y, d = Math.hypot(dx, dy), step = sp * dt;
+    if (d <= step) { M.x = tx; M.y = ty; M.path.shift(); }
+    else { M.x += dx / d * step; M.y += dy / d * step; }
+    return M.path.length === 0;
+  }
+
+  /* ---------- Mensajes y HUD ---------- */
+  var toastTimer = 0;
+  function say(t, ms) {
+    toast.textContent = t; toast.classList.add('on');
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { toast.classList.remove('on'); }, ms || 2400);
+  }
+  function fmt(s) { var m = Math.floor(s / 60), r = Math.floor(s % 60); return m + ':' + (r < 10 ? '0' : '') + r; }
+  function bestTime() { try { return parseFloat(localStorage.getItem('sanatorio-cero-best')) || 0; } catch (e) { return 0; } }
+  function saveBest(s) { try { var b = bestTime(); if (!b || s < b) localStorage.setItem('sanatorio-cero-best', String(s)); } catch (e) {} }
+
+  var COPY = {
+    title: { t: 'Sanatorio Cero', b: 'Entrar', p: function () { return 'Ala norte del Sanatorio San Jerónimo, 03:12. Se fue la corriente y la puerta de Recepción quedó sellada. Algo camina por los pasillos. Encuentra los tres fusibles, reactiva la salida y sal antes de que te encuentre.'; } },
+    pause: { t: 'En pausa', b: 'Continuar', p: function () { return 'La criatura sigue ahí afuera.'; } },
+    dead: { t: 'No saliste del ala norte', b: 'Intentar de nuevo', p: function () { return 'Sobreviviste ' + fmt(elapsed) + ' y reuniste ' + P.fuses + ' de 3 fusibles.'; } },
+    win: { t: 'Saliste', b: 'Jugar otra vez', p: function () { var b = bestTime(); return 'Escapaste en ' + fmt(elapsed) + '.' + (b ? ' Tu mejor tiempo es ' + fmt(b) + '.' : ''); } }
+  };
+  function showOverlay(kind) {
+    var d = COPY[kind];
+    ovTitle.textContent = d.t; ovText.textContent = d.p(); ovBtn.textContent = d.b;
+    ovTips.hidden = kind !== 'title'; card.className = 'card' + (kind === 'dead' ? ' bad' : '');
+    overlay.hidden = false; ovBtn.focus();
+  }
+  function updateHud(d) {
+    barBat.firstElementChild.style.width = P.battery.toFixed(0) + '%'; barBat.classList.toggle('low', P.battery < 15);
+    barSta.firstElementChild.style.width = P.stamina.toFixed(0) + '%'; barSta.classList.toggle('low', P.exhausted);
+    vFuse.textContent = P.fuses + ' / 3'; vBot.textContent = String(P.bottles);
+    vNoise.textContent = P.noiseR > 5 ? 'Alto' : P.noiseR > 2 ? 'Medio' : P.noiseR > 0 ? 'Bajo' : 'Nulo';
+    var s = 'Silencio', danger = false;
+    if (M.state === 'chase') { s = (P.hidden && M.sawHide) ? 'Sabe dónde estás' : 'Te persigue'; danger = true; }
+    else if (P.hidden) s = 'Contienes la respiración';
+    else if (M.state === 'investigate') s = d < 9 ? 'Va hacia el ruido' : 'Algo se mueve';
+    else if (d < 7) s = 'Pasos cerca';
+    vState.textContent = s; vState.classList.toggle('danger', danger);
+  }
